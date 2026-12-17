@@ -1,0 +1,1363 @@
+{
+  "name": "Navy Undersea Cable Repair & ROV Mission AI Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "undersea-cable-fault-alert",
+        "options": {}
+      },
+      "id": "6d153898-f771-482e-8f5e-94390453d572",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "b678dab8-da3d-4762-a405-c6402f79de19"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\n// SIMULATION ONLY - advisory learning workflow. Never controls a real ROV or submarine.\nconst alert = $json.body ?? $json;\nconst live = alert.live_marine_telemetry ?? {};\n\nconst fields = {\n  mission_id: alert.mission_id,\n  depth_m: alert.depth_m,\n  cable_km_marker: alert.cable_km_marker,\n  water_pressure: alert.water_pressure,\n  submarine_tracking_data: alert.submarine_tracking_data ?? live.submarine_position,\n  marine_zone_status: alert.marine_zone_status,\n  rov_telemetry: alert.rov_telemetry,\n  ocean_current: alert.ocean_current ?? live.ocean_current,\n  support_ship_status: alert.support_ship_status ?? live.support_ship_status\n};\n\nconst missing = Object.keys(fields).filter(\n  k => fields[k] === undefined || fields[k] === null || fields[k] === \"\"\n);\nif (fields.depth_m !== undefined && fields.depth_m !== null && !Number.isFinite(Number(fields.depth_m))) {\n  missing.push(\"depth_m (not numeric)\");\n}\n\nconst missionId = fields.mission_id ? String(fields.mission_id) : \"MISSION-UNSPECIFIED\";\n\nreturn {\n  json: {\n    mission_id: missionId,\n    thread_id: missionId + \"-\" + $execution.id,\n    alert_type: \"UNDERSEA_CABLE_FAULT\",\n    depth_m: fields.depth_m ?? null,\n    cable_km_marker: fields.cable_km_marker ?? null,\n    water_pressure: fields.water_pressure ?? null,\n    submarine_tracking_data: fields.submarine_tracking_data ?? null,\n    marine_zone_status: fields.marine_zone_status ?? null,\n    rov_telemetry: fields.rov_telemetry ?? null,\n    live_marine_telemetry: alert.live_marine_telemetry ?? null,\n    ocean_current: fields.ocean_current ?? null,\n    support_ship_status: fields.support_ship_status ?? null,\n    operational_limits: alert.operational_limits ?? null,\n    missing_fields: missing,\n    data_status: missing.length === 0 ? \"COMPLETE\" : \"INCOMPLETE\",\n    mission_status: \"PENDING_VALIDATION\",\n    revision_count: 0,\n    previous_safety_concerns: [],\n    revision_feedback: \"\",\n    simulation_only: true\n  }\n};\n"
+      },
+      "id": "f19df2d2-1d15-4859-b3cc-c9ed64270805",
+      "name": "Normalize Fault Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        160,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "de689859-79a8-4307-ada9-51ae92746b09",
+              "leftValue": "={{ $json.data_status }}",
+              "rightValue": "COMPLETE",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "670d7d99-cf77-43b9-9cc9-49840af8c9fa",
+      "name": "Validate Sensor Data",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        288,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\nconst alert = $json;\n\n// Marine-zone status must come from supplied data; anything else is treated as UNKNOWN.\nconst zoneStatus = String(alert.marine_zone_status ?? \"UNKNOWN\").toUpperCase();\n\nlet decision = \"HOLD\";\nlet reason = \"Marine zone is unknown or unverified; review required.\";\n\nif (zoneStatus === \"PERMITTED\" || zoneStatus === \"PERMITTED_MARINE_AREA\" || zoneStatus === \"CLEAR\") {\n  decision = \"PROCEED_TO_PLANNING\";\n  reason = \"Supplied marine-zone data reports a permitted area.\";\n} else if (zoneStatus === \"PROTECTED_CORAL_SANCTUARY\" || zoneStatus === \"ACTIVE_SHIPPING_LANE\") {\n  decision = \"RESTRICTED_REVIEW_REQUIRED\";\n  reason = \"Restricted marine zone (\" + zoneStatus + \"); required review needed before any deployment planning.\";\n}\n\nreturn {\n  json: {\n    ...alert,\n    marine_zone_status: zoneStatus,\n    marine_zone_decision: decision,\n    marine_zone_reason: reason\n  }\n};\n"
+      },
+      "id": "c660e1a3-6daf-49f3-9ee2-ec406244c020",
+      "name": "Marine Zone Guardrail",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        496,
+        -192
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "19528295-efe5-4ced-9416-73beb3f1336f",
+              "leftValue": "={{ $json.marine_zone_decision }}",
+              "rightValue": "PROCEED_TO_PLANNING",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cdbe09aa-377a-4a99-9053-8b4b7ed47135",
+      "name": "Marine Zone Decision",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        672,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\nconst data = $json;\n\n// Telemetry is supplied by the requester (simulation). Nothing is invented.\nconst rov = data.rov_telemetry ?? {};\nconst OK_STATES = [\"HEALTHY\", \"READY\", \"NORMAL\", \"NOMINAL\", \"OK\"];\nconst isOk = v => OK_STATES.includes(String(v ?? \"\").toUpperCase());\n\nconst required = [\"rov_id\", \"battery_percent\", \"tether_status\", \"system_status\"];\nconst missing = required.filter(\n  field => rov[field] === undefined || rov[field] === null || rov[field] === \"\"\n);\n\nconst telemetryComplete = missing.length === 0;\nconst battery = Number(rov.battery_percent);\nconst batteryValid = Number.isFinite(battery) && battery >= 0 && battery <= 100;\n\nconst systemReady =\n  telemetryComplete &&\n  isOk(rov.system_status) &&\n  isOk(rov.tether_status) &&\n  batteryValid;\n\nreturn {\n  json: {\n    ...data,\n    selected_rov: telemetryComplete ? rov.rov_id : null,\n    rov_battery_percent: batteryValid ? battery : null,\n    rov_tether_status: rov.tether_status ?? \"UNKNOWN\",\n    rov_system_status: rov.system_status ?? \"UNKNOWN\",\n    rov_missing_fields: missing,\n    rov_telemetry_status: !telemetryComplete\n      ? \"INCOMPLETE\"\n      : systemReady\n        ? \"READY_FOR_SAFETY_REVIEW\"\n        : \"NOT_READY\"\n  }\n};\n"
+      },
+      "id": "189fb68e-edb8-4173-8925-ef664099702c",
+      "name": "ROV Telemetry Validation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        928,
+        -192
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Tool: check_rov_battery_and_tether (SIMULATION - uses supplied rov_telemetry only, not a live ROV link)\nconst telemetry = $json.rov_telemetry ?? {};\nconst limits = $json.operational_limits ?? {};\nconst OK_STATES = [\"HEALTHY\", \"READY\", \"NORMAL\", \"NOMINAL\", \"OK\"];\nconst isOk = v => OK_STATES.includes(String(v ?? \"\").toUpperCase());\n\nconst missing = [];\nif (!telemetry.rov_id) missing.push(\"ROV ID\");\nif (telemetry.battery_percent == null) missing.push(\"Battery percentage\");\nif (!telemetry.tether_status) missing.push(\"Tether status\");\nif (!telemetry.system_status) missing.push(\"System status\");\n\nconst battery = Number(telemetry.battery_percent);\nconst minBattery = limits.min_rov_battery_percent;\nconst hasLimit = minBattery !== undefined && minBattery !== null && Number.isFinite(Number(minBattery));\n\nconst tetherOk = isOk(telemetry.tether_status);\nconst systemOk = isOk(telemetry.system_status);\n\nreturn {\n  json: {\n    ...$json,\n    rov_system_check: {\n      tool: \"check_rov_battery_and_tether\",\n      source: \"SIMULATION_FROM_SUPPLIED_INPUT\",\n      is_live_data: false,\n      rov_id: telemetry.rov_id ?? null,\n      battery_percent: telemetry.battery_percent ?? null,\n      tether_status: telemetry.tether_status ?? \"UNKNOWN\",\n      system_status: telemetry.system_status ?? \"UNKNOWN\",\n      tether_ok: tetherOk,\n      system_ok: systemOk,\n      battery_reserve_ok: hasLimit && Number.isFinite(battery) ? battery >= Number(minBattery) : null,\n      battery_limit_supplied: hasLimit,\n      missing_information: missing,\n      status: missing.length === 0 && tetherOk && systemOk ? \"READY\" : \"HOLD\"\n    }\n  }\n};"
+      },
+      "id": "a41d2142-0816-4afe-97b9-ce25000bf928",
+      "name": "Check ROV Battery and Tether",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1152,
+        -192
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "6a37bf96-5dc2-463a-b2d8-708a455c3074",
+              "leftValue": "={{ $json.rov_telemetry_status }}",
+              "rightValue": "READY_FOR_SAFETY_REVIEW",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "12df5dd5-e328-4f3f-ab5c-5c3e4ef94330",
+      "name": "ROV Readiness Decision",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1280,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Tool: get_ocean_current (SIMULATION - echoes the supplied ocean_current input; no live current API connected)\nconst c = $json.ocean_current;\nconst supplied = c !== null && c !== undefined && typeof c === \"object\";\n\nreturn {\n  json: {\n    ...$json,\n    ocean_current_result: supplied\n      ? {\n          tool: \"get_ocean_current\",\n          source: \"SIMULATION_FROM_SUPPLIED_INPUT\",\n          is_live_data: false,\n          status: \"SUPPLIED\",\n          speed_m_s: typeof c.speed_m_s === \"number\" ? c.speed_m_s : null,\n          direction: c.direction ?? c.direction_deg ?? null,\n          raw: c\n        }\n      : {\n          tool: \"get_ocean_current\",\n          source: \"SIMULATION_FROM_SUPPLIED_INPUT\",\n          is_live_data: false,\n          status: \"MISSING\",\n          message: \"Ocean-current data not supplied\"\n        }\n  }\n};"
+      },
+      "id": "318d65ff-b5cc-4bb1-b4c3-c8d2c552d729",
+      "name": "Get Ocean Current1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        -256
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Tool: find_nearest_support_ship (SIMULATION - selects from supplied support_ship_status only; no live AIS/fleet source connected)\nconst s = $json.support_ship_status;\nconst base = { tool: \"find_nearest_support_ship\", source: \"SIMULATION_FROM_SUPPLIED_INPUT\", is_live_data: false };\n\nif (s === null || s === undefined) {\n  return { json: { ...$json, support_ship_result: { ...base, status: \"MISSING\", nearest: null, available: null, message: \"Support-ship information not supplied\" } } };\n}\n\nconst ships = Array.isArray(s) ? s : [s];\nlet nearest = null;\nif (ships.length === 1) {\n  nearest = ships[0];\n} else if (ships.every(x => x && typeof x.distance_km === \"number\")) {\n  nearest = [...ships].sort((a, b) => a.distance_km - b.distance_km)[0];\n}\n\nlet available = null;\nif (nearest) {\n  if (typeof nearest.available === \"boolean\") available = nearest.available;\n  else if (String(nearest.status ?? \"\").toUpperCase() === \"AVAILABLE\") available = true;\n  else if (String(nearest.status ?? \"\").toUpperCase() === \"UNAVAILABLE\") available = false;\n}\n\nreturn {\n  json: {\n    ...$json,\n    support_ship_result: {\n      ...base,\n      status: nearest ? \"SUPPLIED\" : \"SUPPLIED_NEAREST_NOT_DETERMINABLE\",\n      ships_supplied: ships.length,\n      nearest,\n      available\n    }\n  }\n};"
+      },
+      "id": "4be73d25-ff41-4b42-bc3a-7c73e89748f3",
+      "name": "Find Nearest Support Ship",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\nconst d = $json;\nconst missing = [];\nif (d.ocean_current_result?.status === \"MISSING\") missing.push(\"ocean_current\");\nif (d.support_ship_result?.status === \"MISSING\") missing.push(\"support_ship_status\");\nif (!d.submarine_tracking_data) missing.push(\"submarine_tracking_data\");\n\nreturn {\n  json: {\n    ...d,\n    planning_inputs: {\n      simulation_notice: \"SIMULATION ONLY. All telemetry below was supplied in the request and is not live data. Never authorize real deployment.\",\n      mission_id: d.mission_id,\n      thread_id: d.thread_id,\n      cable_km_marker: d.cable_km_marker,\n      depth_m: d.depth_m,\n      water_pressure: d.water_pressure,\n      marine_zone_status: d.marine_zone_status,\n      marine_zone_decision: d.marine_zone_decision,\n      selected_rov: d.selected_rov,\n      rov_system_check: d.rov_system_check,\n      submarine_tracking_data: d.submarine_tracking_data,\n      ocean_current_result: d.ocean_current_result,\n      support_ship_result: d.support_ship_result,\n      operational_limits: d.operational_limits\n    },\n    planning_data_status: missing.length === 0 ? \"COMPLETE\" : \"INCOMPLETE\",\n    planning_missing_fields: missing\n  }\n};\n"
+      },
+      "id": "6deb3d93-7f34-407d-81aa-a24a906b7198",
+      "name": "Prepare Mission Planning Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1376,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=\nYou are an Undersea Cable Repair Mission Planning Assistant (SIMULATION ONLY).\n\nMission data (supplied by the requester - simulated, not live):\n{{ JSON.stringify($json.planning_inputs) }}\n\nRevision cycle: {{ $json.revision_count }} of 3\nFeedback from Safety Critic / Chief Marine Engineer to address (empty on the first pass):\n{{ $json.revision_feedback || 'None' }}\n\nPrevious proposal (only when revising):\n{{ $json.proposal ? JSON.stringify($json.proposal) : 'None' }}\n\nYour responsibilities:\n1. Summarize the cable fault information.\n2. Report the supplied submarine position, if available.\n3. Review the selected ROV ID and supplied condition.\n4. Identify missing information.\n5. Prepare a proposed descent path only if verified route data is supplied; otherwise omit the field.\n6. Estimate a repair window only if supporting data is supplied; otherwise omit the field.\n7. Assign a risk level based on available evidence.\n8. When revising, address each feedback item or explain why it cannot be addressed.\n\nNever invent submarine positions, ocean currents, ROV availability,\nbattery levels, tether conditions, routes, or support ship details.\nOmit optional fields (selected_rov, submarine_position, descent_path, repair_window_hours) when not supplied. If required information is missing, recommend HOLD.\n\nThis is a simulation and advisory plan only. Do not authorize or initiate real-world deployment.\n",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "\nYou are a Navy Undersea Cable Repair Mission Planning Assistant.\n\nYour role is to analyze undersea cable fault alerts and prepare\nsafe, evidence-based ROV repair mission proposals.\n\nCORE RESPONSIBILITIES:\n1. Analyze seabed sensor fault alerts.\n2. Review supplied submarine tracking information.\n3. Review ROV ID, battery, tether, and system condition.\n4. Consider marine-zone restrictions.\n5. Review supplied ocean current and support ship information.\n6. Prepare a proposed descent path and repair window only when\n   verified supporting data is available.\n7. Assess mission risks.\n8. Recommend APPROVAL_REVIEW, HOLD, or REJECT.\n\nSTRICT SAFETY RULES:\n- Never invent sensor readings or telemetry.\n- Never invent submarine positions or tracking information.\n- Never invent ROV IDs, battery levels, or system conditions.\n- Never assume an unknown marine zone is safe.\n- Never invent ocean currents, routes, or support ship availability.\n- Never invent safety thresholds; use only the supplied operational_limits.\n- Missing or conflicting information requires HOLD.\n- High-risk missions or missions deeper than 1,200 metres\n  require Chief Marine Engineer review.\n- Never independently authorize or initiate real-world deployment.\n- This workflow is a learning simulation and advisory system only.\n\nOUTPUT:\nReturn only the structured JSON object required by the output schema:\nmission_id, selected_rov, submarine_position, descent_path,\nrepair_window_hours, risk_level, missing_information, safety_concerns,\nrecommended_decision (APPROVAL_REVIEW, HOLD or REJECT) and reason.\nAlways explain in \"reason\" why a mission is sent for review, held, or rejected.\n"
+        }
+      },
+      "id": "97bc30bb-8c90-46de-81c9-4b5ed411b797",
+      "name": "Undersea Mission Planner",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        2032,
+        -272
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {}
+      },
+      "id": "3448edf8-6b06-418b-a04d-1c03bba86e43",
+      "name": "Google Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        2032,
+        -16
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "kpxh0AGVLnkncSXJ",
+          "name": "Google Gemini(PaLM) Api account 3"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "\n{\n  \"type\": \"object\",\n  \"properties\": {\n    \"mission_id\": {\"type\": \"string\"},\n    \"selected_rov\": {\"type\": \"string\"},\n    \"submarine_position\": {\"type\": \"string\"},\n    \"descent_path\": {\"type\": \"string\"},\n    \"repair_window_hours\": {\"type\": \"number\"},\n    \"risk_level\": {\n      \"type\": \"string\",\n      \"enum\": [\"LOW\", \"MEDIUM\", \"HIGH\", \"UNKNOWN\"]\n    },\n    \"missing_information\": {\n      \"type\": \"array\",\n      \"items\": {\"type\": \"string\"}\n    },\n    \"safety_concerns\": {\n      \"type\": \"array\",\n      \"items\": {\"type\": \"string\"}\n    },\n    \"recommended_decision\": {\n      \"type\": \"string\",\n      \"enum\": [\"APPROVAL_REVIEW\", \"HOLD\", \"REJECT\"]\n    },\n    \"reason\": {\"type\": \"string\"}\n  },\n  \"required\": [\n    \"mission_id\",\n    \"selected_rov\",\n    \"submarine_position\",\n    \"descent_path\",\n    \"repair_window_hours\",\n    \"risk_level\",\n    \"missing_information\",\n    \"safety_concerns\",\n    \"recommended_decision\",\n    \"reason\"\n  ],\n  \"additionalProperties\": false\n}\n"
+      },
+      "id": "bd4a93ad-c4ef-44e4-b95b-011f2588a26c",
+      "name": "Structured Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        2192,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\n// Re-attach mission context: the agent only returns its own output.\nconst ctx = $('Mission Revision Controller').isExecuted\n  ? $('Mission Revision Controller').last().json\n  : $('Prepare Mission Planning Input').item.json;\n\nconst out = $json.output;\nconst errors = [];\n\nif (!out || typeof out !== \"object\") {\n  errors.push(\"Planner returned no structured output\" + ($json.error ? \": \" + String($json.error.message ?? $json.error) : \".\"));\n} else {\n  const req = [\"mission_id\",\"risk_level\",\"missing_information\",\"safety_concerns\",\"recommended_decision\",\"reason\"];\n  req.forEach(k => { if (!(k in out)) errors.push(\"Missing field: \" + k); });\n  if (![\"LOW\",\"MEDIUM\",\"HIGH\",\"UNKNOWN\"].includes(out.risk_level)) errors.push(\"Invalid risk_level\");\n  if (![\"APPROVAL_REVIEW\",\"HOLD\",\"REJECT\"].includes(out.recommended_decision)) errors.push(\"Invalid recommended_decision\");\n  if (!Array.isArray(out.missing_information)) errors.push(\"missing_information must be an array\");\n  if (!Array.isArray(out.safety_concerns)) errors.push(\"safety_concerns must be an array\");\n  if (typeof out.reason !== \"string\" || out.reason === \"\") errors.push(\"reason must be a non-empty string\");\n  if (out.repair_window_hours !== null && out.repair_window_hours !== undefined && typeof out.repair_window_hours !== \"number\") errors.push(\"repair_window_hours must be a number or null\");\n}\n\nreturn {\n  json: {\n    ...ctx,\n    proposal: errors.length === 0 ? out : null,\n    plan_valid: errors.length === 0,\n    plan_errors: errors\n  }\n};\n"
+      },
+      "id": "a7c1e0b2-5d3f-4c11-9a52-1f0e6b7d2c01",
+      "name": "Validate Planner Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1952,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "c2e3a4b5-7f6d-4e88-9b21-3d4f5a6b7c03",
+              "leftValue": "={{ $json.plan_valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1d2f3a4-6e5c-4d77-8a10-2c3e4f5a6b02",
+      "name": "Planner Output Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2176,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\nconst d = $json;\nconst p = d.proposal;\nconst limits = d.operational_limits ?? {};\nconst inputs = d.planning_inputs ?? {};\nconst uniq = a => [...new Set(a)];\n\nconst missing = [];      // data that is absent -> HOLD\nconst hard = [];         // supplied facts that breach supplied limits -> HOLD\nconst planFaults = [];   // plan defects the planner can fix -> REVISE\n\n// Operational limits must be supplied; none are invented here.\nconst REQUIRED_LIMITS = [\"max_ocean_current_m_s\", \"min_rov_battery_percent\", \"rov_max_depth_m\"];\nconst limitOk = k => limits[k] !== undefined && limits[k] !== null && limits[k] !== \"\" && Number.isFinite(Number(limits[k]));\nconst missingLimits = REQUIRED_LIMITS.filter(k => !limitOk(k));\nmissingLimits.forEach(k => missing.push(\"Operational limit not supplied: \" + k));\n\n// Ocean current\nconst cur = inputs.ocean_current_result ?? {};\nif (typeof cur.speed_m_s !== \"number\") {\n  missing.push(\"Ocean-current speed (speed_m_s) not supplied\");\n} else if (limitOk(\"max_ocean_current_m_s\") && cur.speed_m_s > Number(limits.max_ocean_current_m_s)) {\n  hard.push(\"Ocean current \" + cur.speed_m_s + \" m/s exceeds supplied limit \" + limits.max_ocean_current_m_s + \" m/s.\");\n}\n\n// ROV battery / tether / system\nconst rov = inputs.rov_system_check ?? {};\nconst battery = Number(rov.battery_percent);\nif (!Number.isFinite(battery)) {\n  missing.push(\"ROV battery percentage not supplied\");\n} else if (limitOk(\"min_rov_battery_percent\") && battery < Number(limits.min_rov_battery_percent)) {\n  hard.push(\"ROV battery \" + battery + \"% is below supplied minimum \" + limits.min_rov_battery_percent + \"%.\");\n}\nif (rov.tether_ok !== true) hard.push(\"ROV tether condition is not healthy (\" + (rov.tether_status ?? \"UNKNOWN\") + \").\");\nif (rov.system_ok !== true) hard.push(\"ROV system condition is not healthy (\" + (rov.system_status ?? \"UNKNOWN\") + \").\");\n\n// Submarine tracking\nif (!inputs.submarine_tracking_data) missing.push(\"Submarine tracking information not supplied\");\n\n// Support ship\nconst ship = inputs.support_ship_result ?? {};\nif (ship.status === \"MISSING\" || !ship.nearest) {\n  missing.push(\"Support-ship information missing or nearest ship not determinable\");\n} else if (ship.available === false) {\n  hard.push(\"Nearest support ship is not available.\");\n} else if (ship.available !== true) {\n  missing.push(\"Support-ship availability not stated\");\n}\n\n// Depth\nconst depth = Number(d.depth_m);\nif (!Number.isFinite(depth)) {\n  missing.push(\"Mission depth not numeric\");\n} else if (limitOk(\"rov_max_depth_m\") && depth > Number(limits.rov_max_depth_m)) {\n  hard.push(\"Mission depth \" + depth + \" m exceeds supplied ROV depth limit \" + limits.rov_max_depth_m + \" m.\");\n}\n\n// Plan consistency (revisable defects)\nif (p.mission_id !== d.mission_id) planFaults.push(\"mission_id in the plan does not match the mission.\");\nif (p.selected_rov !== d.selected_rov) planFaults.push(\"selected_rov does not match the supplied ROV ID (\" + d.selected_rov + \").\");\nif (p.risk_level === \"UNKNOWN\") planFaults.push(\"risk_level is UNKNOWN although all inputs were supplied; assess it.\");\nif (p.risk_level === \"LOW\" && (hard.length > 0 || (p.safety_concerns ?? []).length > 0)) planFaults.push(\"risk_level LOW contradicts the listed safety concerns.\");\nif (missing.length === 0 && (p.missing_information ?? []).length > 0) planFaults.push(\"Plan lists missing information not supported by the supplied data: \" + p.missing_information.join(\"; \"));\n\nlet outcome;\nif (missing.length > 0 || hard.length > 0) outcome = \"HOLD\";\nelse if (p.recommended_decision !== \"APPROVAL_REVIEW\") outcome = \"HOLD\";\nelse if (planFaults.length > 0) outcome = \"REVISE\";\nelse outcome = \"PASS\";\n\nconst reviewDepth = Number.isFinite(depth) && depth > 1200;\nconst plannerConcerns = p.safety_concerns ?? [];\nconst requiresReview =\n  outcome === \"PASS\" &&\n  (p.risk_level === \"HIGH\" || reviewDepth || plannerConcerns.length > 0 || !p.descent_path || p.repair_window_hours == null);\n\nconst holdNotes = [];\nif (outcome === \"HOLD\" && p.recommended_decision !== \"APPROVAL_REVIEW\") holdNotes.push(\"Planner recommended \" + p.recommended_decision + \": \" + p.reason);\nif (reviewDepth) hard.push(\"Depth exceeds 1,200 metres; Chief Marine Engineer review required.\");\n\nconst concerns = uniq([...plannerConcerns, ...hard, ...planFaults, ...holdNotes]);\n\nreturn {\n  json: {\n    ...d,\n    selected_rov: p.selected_rov ?? d.selected_rov ?? null,\n    submarine_position: p.submarine_position ?? null,\n    risk_level: p.risk_level ?? \"UNKNOWN\",\n    missing_information: uniq([...missing, ...(p.missing_information ?? [])]),\n    safety_concerns: concerns,\n    previous_safety_concerns: uniq([...(d.previous_safety_concerns ?? []), ...concerns]),\n    critic_outcome: outcome,\n    safety_critic_decision: outcome === \"PASS\" ? \"APPROVAL_REVIEW\" : outcome,\n    requires_human_review: requiresReview,\n    revision_required: outcome === \"REVISE\",\n    revision_feedback: outcome === \"REVISE\" ? planFaults.join(\" | \") : \"\",\n    human_review_depth_threshold_m: 1200\n  }\n};\n"
+      },
+      "id": "05dda42b-2e9a-49f1-bf1d-e1ce74198560",
+      "name": "Safety Critic",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2384,
+        -272
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.critic_outcome }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "HOLD"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "HOLD"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.critic_outcome }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "REVISE"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "REVISE"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.critic_outcome }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "PASS"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "PASS"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Unexpected"
+        }
+      },
+      "id": "d3f4b5c6-8a7e-4f99-8c32-4e5a6b7c8d04",
+      "name": "Critic Outcome Router",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        2624,
+        -560
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\n// Single convergence point: every HOLD / REJECT / approve path ends here.\nconst d = $json;\n\nlet status = \"HOLD\";\nlet reason = \"Mission placed on HOLD.\";\n\nif (d.review_status === \"REJECTED\") {\n  status = \"REJECTED\"; reason = \"Rejected by Chief Marine Engineer.\";\n} else if (d.review_status === \"ON_HOLD\" || d.review_status === \"INVALID_RESPONSE_HOLD\") {\n  status = \"HOLD\"; reason = \"No valid review decision received (timeout or invalid response).\";\n} else if (d.revision_status === \"MAX_REVISIONS_REACHED\") {\n  status = \"HOLD\"; reason = \"Plan still unsafe or not accepted after 3 revision cycles.\";\n} else if (d.data_status === \"INCOMPLETE\") {\n  status = \"HOLD\"; reason = \"Essential sensor data missing: \" + (d.missing_fields ?? []).join(\", \");\n} else if (d.marine_zone_decision !== \"PROCEED_TO_PLANNING\") {\n  status = \"HOLD\"; reason = d.marine_zone_reason ?? \"Marine-zone check did not pass.\";\n} else if (d.rov_telemetry_status !== \"READY_FOR_SAFETY_REVIEW\") {\n  status = \"HOLD\"; reason = \"ROV telemetry \" + (d.rov_telemetry_status ?? \"UNKNOWN\") + \": \" + (d.rov_missing_fields ?? []).join(\", \");\n} else if (d.plan_valid === false) {\n  status = \"HOLD\"; reason = \"Planner output invalid: \" + (d.plan_errors ?? []).join(\"; \");\n} else if (d.critic_outcome === \"HOLD\") {\n  status = \"HOLD\"; reason = \"Safety Critic HOLD: missing information or safety limits not met.\";\n} else if (d.review_status === \"APPROVED_FOR_NEXT_REVIEW\") {\n  status = \"APPROVED_SIMULATION_ONLY\"; reason = \"Approved by Chief Marine Engineer for the simulation. No real deployment authorized.\";\n} else if (d.critic_outcome === \"PASS\" && d.requires_human_review === false) {\n  status = \"APPROVED_SIMULATION_ONLY\"; reason = \"Passed Safety Critic; human review not required. No real deployment authorized.\";\n}\n\nreturn {\n  json: {\n    ...d,\n    final_mission_status: status,\n    status_reason: reason,\n    real_world_deployment_authorized: false\n  }\n};\n"
+      },
+      "id": "c748bd49-e2da-4dc1-8579-317c96ca0d4c",
+      "name": "Final Mission Status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3744,
+        -272
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\n// MISSION MEMORY = per-mission history/state record (what happened). Not an execution checkpoint.\nconst d = $json;\nconst history = Array.isArray(d.history) ? d.history : [];\nconst entry = {\n  at: new Date().toISOString(),\n  final_mission_status: d.final_mission_status,\n  status_reason: d.status_reason,\n  risk_level: d.risk_level ?? null,\n  revision_count: d.revision_count ?? 0,\n  human_review_decision: d.human_review_decision ?? null\n};\n\nreturn {\n  json: {\n    ...d,\n    mission_memory: {\n      thread_id: d.thread_id,\n      mission_id: d.mission_id ?? null,\n      revision_count: d.revision_count ?? 0,\n      current_mission: d.proposal ?? null,\n      previous_safety_concerns: d.previous_safety_concerns ?? [],\n      human_review_decision: d.human_review_decision ?? \"NOT_REQUIRED_OR_NOT_REACHED\",\n      last_mission_status: d.final_mission_status ?? \"UNKNOWN\",\n      history: [...history, entry]\n    }\n  }\n};\n"
+      },
+      "id": "5f432633-52c2-4606-94b8-c9381ccdbff7",
+      "name": "Mission Memory Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3904,
+        -128
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\n// NOTE: This is a persisted final-state SNAPSHOT (audit/restart reference), not an engine-level resumable checkpoint.\n// Real pause/resume during review is provided by the Wait node (execution state held by n8n).\nconst d = $json;\nconst m = d.mission_memory ?? {};\nreturn {\n  json: {\n    ...d,\n    checkpoint: {\n      thread_id: d.thread_id ?? \"MISSING-THREAD-ID\",\n      checkpoint_status: \"SNAPSHOT_SAVED_TO_DATA_TABLE\",\n      mission_state: d.final_mission_status ?? \"UNKNOWN\",\n      revision_count: d.revision_count ?? 0,\n      saved_at: new Date().toISOString()\n    },\n    state_row: {\n      thread_id: d.thread_id ?? \"MISSING-THREAD-ID\",\n      mission_id: d.mission_id ?? \"UNKNOWN\",\n      mission_status: d.final_mission_status ?? \"HOLD\",\n      stage: d.review_status ?? d.critic_outcome ?? d.revision_status ?? \"FINALIZED\",\n      revision_count: d.revision_count ?? 0,\n      current_mission_json: JSON.stringify(m.current_mission ?? null),\n      previous_safety_concerns: JSON.stringify(m.previous_safety_concerns ?? []),\n      human_review_decision: m.human_review_decision ?? \"\",\n      history_json: JSON.stringify(m.history ?? []),\n      checkpoint_note: \"Final-state snapshot; not an engine checkpoint. Simulation only.\",\n      updated_at: new Date().toISOString()\n    }\n  }\n};\n"
+      },
+      "id": "2e84cdab-fabb-444a-b18b-66e50c7740f1",
+      "name": "Mission Checkpoint",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4048,
+        -272
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "iOwqqjBVk9Wt0GUA",
+          "cachedResultName": "mission_state"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "thread_id",
+              "keyValue": "={{ $json.state_row.thread_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "thread_id": "={{ $json.state_row.thread_id }}",
+            "mission_id": "={{ $json.state_row.mission_id }}",
+            "mission_status": "={{ $json.state_row.mission_status }}",
+            "stage": "={{ $json.state_row.stage }}",
+            "revision_count": "={{ $json.state_row.revision_count }}",
+            "current_mission_json": "={{ $json.state_row.current_mission_json }}",
+            "previous_safety_concerns": "={{ $json.state_row.previous_safety_concerns }}",
+            "human_review_decision": "={{ $json.state_row.human_review_decision }}",
+            "history_json": "={{ $json.state_row.history_json }}",
+            "checkpoint_note": "={{ $json.state_row.checkpoint_note }}",
+            "updated_at": "={{ $json.state_row.updated_at }}"
+          },
+          "matchingColumns": [
+            "thread_id"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e08",
+      "name": "Persist Mission State",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        4272,
+        -272
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\n// Data Table node output replaces the item; re-attach the mission data.\nconst data = $('Mission Checkpoint').item.json;\n\nconst report = {\n  mission_id: data.mission_id ?? \"UNKNOWN\",\n  thread_id: data.thread_id ?? null,\n  fault_location: data.cable_km_marker ?? \"NOT PROVIDED\",\n  depth_m: data.depth_m ?? \"NOT PROVIDED\",\n  submarine_position: data.submarine_position ?? data.submarine_tracking_data ?? \"NOT PROVIDED\",\n  selected_rov: data.selected_rov ?? \"NOT PROVIDED\",\n  risk_level: data.risk_level ?? \"UNKNOWN\",\n  mission_status: data.final_mission_status ?? \"HOLD\",\n  status_reason: data.status_reason ?? \"\",\n  revision_count: data.revision_count ?? 0,\n  missing_information: [...(data.missing_fields ?? []), ...(data.rov_missing_fields ?? []), ...(data.missing_information ?? [])],\n  safety_concerns: data.safety_concerns ?? [],\n  checkpoint_status: data.checkpoint?.checkpoint_status ?? \"UNKNOWN\",\n  simulation_only: true,\n  real_world_deployment_authorized: false\n};\n\nreturn { json: { ...data, final_report: report } };\n"
+      },
+      "id": "0b2577ad-c599-4fa8-b0a7-629cd4d8ed2f",
+      "name": "Final Mission Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4496,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "12w9Jy2759e0xp20hsTunL97ah3SBsLvr6iS5sddKBkg",
+          "mode": "list",
+          "cachedResultName": "Navy ROV Mission History",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/12w9Jy2759e0xp20hsTunL97ah3SBsLvr6iS5sddKBkg/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "MissionHistory",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/12w9Jy2759e0xp20hsTunL97ah3SBsLvr6iS5sddKBkg/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "mission_id": "={{ $json.final_report.mission_id }}",
+            "mission_status": "={{ $json.final_report.mission_status }}",
+            "selected_rov": "={{ $json.final_report.selected_rov }}",
+            "risk_level": "={{ $json.final_report.risk_level }}",
+            "revision_count": "={{ $json.final_report.revision_count }}",
+            "checkpoint_status": "={{ $json.final_report.checkpoint_status }}",
+            "missing_information": "={{ JSON.stringify($json.final_report.missing_information) }}",
+            "safety_concerns": "={{ JSON.stringify($json.final_report.safety_concerns) }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "mission_id",
+              "displayName": "mission_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "mission_status",
+              "displayName": "mission_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "selected_rov",
+              "displayName": "selected_rov",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "risk_level",
+              "displayName": "risk_level",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "revision_count",
+              "displayName": "revision_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "checkpoint_status",
+              "displayName": "checkpoint_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "missing_information",
+              "displayName": "missing_information",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "safety_concerns",
+              "displayName": "safety_concerns",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "72c01433-d440-48de-afdb-2eec8c88d01e",
+      "name": "Save Mission History",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        4640,
+        -304
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "xKomMACD524v1cCc",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return {\n  json: {\n    ...$json,\n    workflow_status: \"MISSION_REPORT_SAVED\",\n    history_saved: true\n  }\n};"
+      },
+      "id": "6ac2b727-62f6-478b-b1c5-cbe1307474c8",
+      "name": "Mission Completion",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4848,
+        -272
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "malathi.offl20@gmail.com",
+        "subject": "=SIMULATION - Mission {{ $json.mission_id }} finished: {{ $json.mission_status }} (risk {{ $json.risk_level }})",
+        "message": "=<p><b>Learning simulation only - no real deployment is authorized.</b></p>\n<p>Mission: {{ $json.mission_id }}<br>Status: <b>{{ $json.mission_status }}</b><br>Selected ROV: {{ $json.selected_rov }}<br>Risk: {{ $json.risk_level }}<br>Revision cycles: {{ $json.revision_count }}</p>\n<p>Missing information: {{ $json.missing_information }}</p>\n<p>Safety concerns: {{ $json.safety_concerns }}</p>\n<p>Workflow status: {{ $json.workflow_status }}</p>",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "a1b2c3d4-5e6f-4a70-8b91-0c1d2e3f4a55",
+      "name": "Send Mission Summary Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.3,
+      "position": [
+        5152,
+        -272
+      ],
+      "webhookId": "f59e3270-d214-41c4-9f07-5a5d82c39641",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "UWkDDTAU3PXufo99",
+          "name": "Gmail account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\nconst data = $json;\n\nconst revisionCount = Number(data.revision_count ?? 0);\nconst maxRevisions = 3;\nconst revisionRequired = data.revision_required === true;\n\nconst nextCount = revisionCount + (revisionRequired ? 1 : 0);\n\nlet revisionStatus;\nif (!revisionRequired) {\n  revisionStatus = \"NO_REVISION_REQUIRED\";\n} else if (nextCount > maxRevisions) {\n  revisionStatus = \"MAX_REVISIONS_REACHED\";\n} else {\n  revisionStatus = \"REVISION_REQUIRED\";\n}\n\nreturn {\n  json: {\n    ...data,\n    revision_count: revisionStatus === \"MAX_REVISIONS_REACHED\" ? maxRevisions : nextCount,\n    max_revisions: maxRevisions,\n    revision_status: revisionStatus,\n    revision_required: false,\n    // clear the previous review verdict before the next evaluation cycle\n    review_status: null\n  }\n};\n"
+      },
+      "id": "1a46b449-cf14-40d6-bfe4-51b02861011a",
+      "name": "Mission Revision Controller",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3344,
+        -272
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "cea25bd4-f988-4a21-83cd-f09ee7c7ea04",
+              "leftValue": "={{ $json.revision_status }}",
+              "rightValue": "REVISION_REQUIRED",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0ee40b5a-cadf-49c3-9a62-b141ad93b1d1",
+      "name": "Revision Required?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        3552,
+        -112
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "8991663a-9c27-4ebe-803a-e44ce3f35a2a",
+              "leftValue": "={{ $json.requires_human_review }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8641554c-41f2-4ddb-8436-9ff4ff59eca2",
+      "name": "Human Review Required?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2576,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "malathi.offl20@gmail.com",
+        "subject": "=SIMULATION - Review required: mission {{ $json.mission_id }} (risk {{ $json.risk_level }})",
+        "message": "=<p><b>Learning simulation only - no real deployment is authorized by any response.</b></p>\n<p>Mission: {{ $json.mission_id }}<br>Thread: {{ $json.thread_id }}<br>Depth: {{ $json.depth_m }} m<br>Risk: {{ $json.risk_level }}<br>Revision cycle: {{ $json.revision_count }} of 3</p>\n<p>Selected ROV: {{ $json.selected_rov }}<br>Proposal: {{ $json.proposal.reason }}</p>\n<p>Safety concerns: {{ JSON.stringify($json.safety_concerns) }}</p>\n<p>Respond with one of:<br>\n<a href=\"{{ $execution.resumeUrl }}?decision=APPROVE\">APPROVE</a> |\n<a href=\"{{ $execution.resumeUrl }}?decision=REJECT\">REJECT</a> |\n<a href=\"{{ $execution.resumeUrl }}?decision=REQUEST_REVISION&comments=Please+revise\">REQUEST_REVISION</a></p>\n<p>No response within 24 hours places the mission on HOLD.</p>",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "e4a5c6d7-9b8f-4a00-9d43-5f6a7b8c9d05",
+      "name": "Notify Chief Marine Engineer",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.3,
+      "position": [
+        3120,
+        -528
+      ],
+      "webhookId": "b22d370e-c854-44a6-a6e6-3a34506ab105",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "UWkDDTAU3PXufo99",
+          "name": "Gmail account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resume": "webhook",
+        "limitWaitTime": true,
+        "resumeAmount": 24,
+        "options": {}
+      },
+      "id": "d096a2db-706c-449e-8264-ede32c028a00",
+      "name": "Chief Marine Engineer Review",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.3,
+      "position": [
+        2768,
+        -272
+      ],
+      "webhookId": "43a5f457-50f0-483a-a08e-bc969f4004c3"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "\n// The Wait node output replaces mission data with the resume request, so re-attach saved state.\nconst base = $('Safety Critic').last().json;\nconst resp = $json;\n\nconst raw = String(resp.query?.decision ?? resp.body?.decision ?? resp.decision ?? \"HOLD\").toUpperCase();\nconst valid = [\"APPROVE\", \"REJECT\", \"REQUEST_REVISION\"].includes(raw);\nconst decision = valid ? raw : \"HOLD\";\nconst comments = resp.query?.comments ?? resp.body?.comments ?? resp.comments ?? \"No comments supplied.\";\n\nconst statusMap = {\n  APPROVE: \"APPROVED_FOR_NEXT_REVIEW\",\n  REJECT: \"REJECTED\",\n  REQUEST_REVISION: \"REVISION_REQUESTED\",\n  HOLD: raw === \"HOLD\" ? \"ON_HOLD\" : \"INVALID_RESPONSE_HOLD\"\n};\n\nreturn {\n  json: {\n    ...base,\n    human_review_decision: decision,\n    reviewer_decision: decision,\n    reviewer_comments: comments,\n    review_status: statusMap[decision],\n    revision_required: decision === \"REQUEST_REVISION\",\n    revision_feedback: decision === \"REQUEST_REVISION\" ? \"Chief Marine Engineer: \" + comments : base.revision_feedback\n  }\n};\n"
+      },
+      "id": "7b3a33c0-9a8d-4756-b92b-3c31bda96315",
+      "name": "Process Review Decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2992,
+        -272
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "95c171ac-3a47-4c88-ae95-494572c90d9b",
+              "leftValue": "={{ $json.review_status }}",
+              "rightValue": "APPROVED_FOR_NEXT_REVIEW",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5f3af3aa-cab2-4f81-b6ad-ea4aa7d98c91",
+      "name": "Review Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        3184,
+        -112
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "a6c7e8f9-1d0b-4c22-9f65-7b8c9d0e1f07",
+              "leftValue": "={{ $json.review_status }}",
+              "rightValue": "REVISION_REQUESTED",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f5b6d7e8-0c9a-4b11-8e54-6a7b8c9d0e06",
+      "name": "Revision Requested?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        3968,
+        64
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize Fault Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Fault Alert": {
+      "main": [
+        [
+          {
+            "node": "Validate Sensor Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Sensor Data": {
+      "main": [
+        [
+          {
+            "node": "Marine Zone Guardrail",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Final Mission Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marine Zone Guardrail": {
+      "main": [
+        [
+          {
+            "node": "Marine Zone Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marine Zone Decision": {
+      "main": [
+        [
+          {
+            "node": "ROV Telemetry Validation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Final Mission Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ROV Telemetry Validation": {
+      "main": [
+        [
+          {
+            "node": "Check ROV Battery and Tether",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check ROV Battery and Tether": {
+      "main": [
+        [
+          {
+            "node": "ROV Readiness Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ROV Readiness Decision": {
+      "main": [
+        [
+          {
+            "node": "Get Ocean Current1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Final Mission Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Ocean Current1": {
+      "main": [
+        [
+          {
+            "node": "Find Nearest Support Ship",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Nearest Support Ship": {
+      "main": [
+        [
+          {
+            "node": "Prepare Mission Planning Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Mission Planning Input": {
+      "main": [
+        [
+          {
+            "node": "Undersea Mission Planner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Undersea Mission Planner": {
+      "main": [
+        [
+          {
+            "node": "Validate Planner Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Undersea Mission Planner",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Undersea Mission Planner",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Planner Output": {
+      "main": [
+        [
+          {
+            "node": "Planner Output Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Planner Output Valid?": {
+      "main": [
+        [
+          {
+            "node": "Safety Critic",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Final Mission Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Safety Critic": {
+      "main": [
+        [
+          {
+            "node": "Critic Outcome Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Critic Outcome Router": {
+      "main": [
+        [
+          {
+            "node": "Final Mission Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mission Revision Controller",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Human Review Required?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Final Mission Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Final Mission Status": {
+      "main": [
+        [
+          {
+            "node": "Mission Memory Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mission Memory Record": {
+      "main": [
+        [
+          {
+            "node": "Mission Checkpoint",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mission Checkpoint": {
+      "main": [
+        [
+          {
+            "node": "Persist Mission State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Persist Mission State": {
+      "main": [
+        [
+          {
+            "node": "Final Mission Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Final Mission Report": {
+      "main": [
+        [
+          {
+            "node": "Save Mission History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Mission History": {
+      "main": [
+        [
+          {
+            "node": "Mission Completion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mission Completion": {
+      "main": [
+        [
+          {
+            "node": "Send Mission Summary Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mission Revision Controller": {
+      "main": [
+        [
+          {
+            "node": "Revision Required?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Revision Required?": {
+      "main": [
+        [
+          {
+            "node": "Undersea Mission Planner",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Final Mission Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Human Review Required?": {
+      "main": [
+        [
+          {
+            "node": "Notify Chief Marine Engineer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Final Mission Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Chief Marine Engineer": {
+      "main": [
+        [
+          {
+            "node": "Chief Marine Engineer Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chief Marine Engineer Review": {
+      "main": [
+        [
+          {
+            "node": "Process Review Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Review Decision": {
+      "main": [
+        [
+          {
+            "node": "Review Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Review Approved?": {
+      "main": [
+        [
+          {
+            "node": "Final Mission Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Revision Requested?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Revision Requested?": {
+      "main": [
+        [
+          {
+            "node": "Mission Revision Controller",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Final Mission Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "03ac57a0-970c-428a-948c-af4700372e6a",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "f8a55e53b1acd69e209d8c2e1e77a9a92f07ea2224bf333d00d1f4e867f98f5a"
+  },
+  "nodeGroups": [],
+  "id": "RnbTgs7QiEtAJADg",
+  "tags": []
+}
